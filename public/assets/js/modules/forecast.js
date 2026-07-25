@@ -58,7 +58,7 @@ async function refreshQuickDailyForecast() {
       typeof window.WAKFU_DAILY_DUNGEON_ROTATION === "undefined" &&
       typeof loadScript === "function"
     ) {
-      await loadScript(`${QUICK_DAILY_FORECAST_ROTATION_URL}?v=20260619a`);
+      await loadScript(`${QUICK_DAILY_FORECAST_ROTATION_URL}?v=20260725a`);
     }
 
     renderQuickDailyForecastStatus("正在按本地轮换表推算今天的副本数据...");
@@ -502,6 +502,14 @@ function getDungeonStyles(rawType) {
     return {
       badgeColor: "#ff0055", // Hot Pink/Red for Neo
       typeLabel: "NEO",
+    };
+  }
+
+  if (/^Modulox\s+/i.test(rawType)) {
+    const rawRange = rawType.replace(/^Modulox\s*/i, "").trim();
+    return {
+      badgeColor: "#c83fc7",
+      typeLabel: `MOD 等级 ${rawRange}`,
     };
   }
 
