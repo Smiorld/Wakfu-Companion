@@ -1,10 +1,29 @@
-const isLocalCompanion = document.querySelector('meta[name="wakfu-local-helper"]')?.content === "1" &&
-  location.origin === "http://127.0.0.1:18432";
+const localCompanionOrigin = "http://127.0.0.1:18432";
+const localCompanionSite = {
+  "https://smiorld.github.io": "github",
+  "https://t2chips.flashhub.net": "oracle",
+}[location.origin];
+const localCompanionSameOrigin = document.querySelector('meta[name="wakfu-local-helper"]')?.content === "1" &&
+  location.origin === localCompanionOrigin;
+const localCompanionSession = (() => {
+  if (!localCompanionSite) return null;
+  const key = "wakfu-helper-session";
+  const fragment = /^#wakfu-helper=([0-9A-F]{64})$/.exec(location.hash);
+  if (fragment) {
+    history.replaceState(history.state, "", location.pathname + location.search);
+    try { sessionStorage.setItem(key, fragment[1]); } catch { /* Continue without reload persistence. */ }
+    return fragment[1];
+  }
+  try { return sessionStorage.getItem(key); } catch { return null; }
+})();
+const isLocalCompanion = localCompanionSameOrigin || Boolean(localCompanionSession);
 
 async function fetchLocalCompanion(path) {
-  const response = await fetch(`/local-api/${path}`, {
+  const response = await fetch(`${localCompanionOrigin}/local-api/${path}`, {
     cache: "no-store",
-    headers: { "X-Wakfu-Local": "1" },
+    credentials: "omit",
+    headers: localCompanionSameOrigin ? { "X-Wakfu-Local": "1" } : { "X-Wakfu-Session": localCompanionSession },
+    ...(!localCompanionSameOrigin && { targetAddressSpace: "loopback" }),
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new DOMException(`Local log service: HTTP ${response.status}`, "NotReadableError");
@@ -53,6 +72,11 @@ function createLocalLogHandle(name) {
 }
 
 function startLocalCompanion() {
+  const connect = document.getElementById("local-companion-connect");
+  if (localCompanionSite) {
+    connect.href = `${localCompanionOrigin}/launch/${localCompanionSite}`;
+    connect.hidden = false;
+  }
   if (!isLocalCompanion) return;
   const drop = document.getElementById("drop-zone");
   const steps = document.getElementById("setup-steps");
@@ -60,6 +84,7 @@ function startLocalCompanion() {
   const button = document.getElementById("local-companion-btn");
   const warning = document.getElementById("local-companion-warning");
   const guidance = panel.querySelector("[data-local-guidance]");
+  const retry = panel.querySelector("[data-local-retry]");
   steps.hidden = true;
   button.hidden = false;
   drop.appendChild(panel);
@@ -78,6 +103,7 @@ function startLocalCompanion() {
   let checking = false;
   let lastIssue = "";
   let issueCount = 0;
+  retry.addEventListener("click", () => void check());
 
   function reportIssue(kind, message = "") {
     issueCount = lastIssue === kind ? issueCount + 1 : 1;
@@ -97,9 +123,11 @@ function startLocalCompanion() {
     const logIssue = "找不到或无法读取沃土日志。请使用 Windows 托盘的「选择日志目录」。";
     let serviceReady = false;
     try {
-      const { source, frontend, protocol } = await (await fetchLocalCompanion("status")).json();
+      const { source, protocol } = await (await fetchLocalCompanion("status")).json();
       if (protocol !== 1) throw new Error("Incompatible local protocol");
       serviceReady = true;
+      retry.hidden = true;
+      if (localCompanionSite) connect.hidden = true;
       panel.querySelector("[data-local-directory]").textContent = source.directory || "尚未找到日志目录";
       for (const file of source.files) {
         const label = panel.querySelector(`[data-local-log="${file.name}"]`);
@@ -110,12 +138,6 @@ function startLocalCompanion() {
           !file.ready && source.directory ? "var(--btn-active-red)" : "var(--text-color)";
         label.title = file.error || "";
       }
-      const updateLabels = {
-        checking: "检查中", current: "已是最新", downloading: "下载中",
-        updated: "已更新，刷新可用", failed: "更新失败，仍可使用", offline: "镜像暂不可用",
-      };
-      panel.querySelector("[data-local-update]").textContent =
-        `${frontend.version || "随包版本"} · ${updateLabels[frontend.status] || "等待检查"}`;
       if (source.files.every((file) => file.ready)) {
         if (fileHandle !== main || parseIntervalId === null || directory !== source.directory) {
           if (fileHandle === main && directory !== source.directory) returnToLogDrop();
@@ -133,7 +155,11 @@ function startLocalCompanion() {
       if (serviceReady) {
         reportIssue("logs", logIssue);
       } else {
-        reportIssue("service", "本地服务已断开。请从 Windows 托盘检查，或重新打开沃土伴侣本体。");
+        retry.hidden = false;
+        if (localCompanionSite) connect.hidden = false;
+        reportIssue("service", localCompanionSite
+          ? "连不上 Helper。请确认 Helper 已启动，并在浏览器允许此网站访问本机。如果 Helper 重启过，请重新连接。"
+          : "本地服务已断开。请从 Windows 托盘重新打开沃土伴侣。");
       }
       if (!warning.hidden && fileHandle === main && parseIntervalId !== null) {
         clearInterval(parseIntervalId);

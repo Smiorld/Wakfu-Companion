@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -44,22 +46,18 @@ internal static class Program
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WakfuCompanion");
         Directory.CreateDirectory(state);
         string? site = Option("--site");
-        using var frontend = new FrontendStore(site, Path.Combine(state, "frontends"), Mirrors);
+        using var devFiles = site is null ? null : new PhysicalFileProvider(site);
         var logs = new LogSource(Option("--appdata") ??
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), state, Option("--logs"));
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls(origin);
         var app = builder.Build();
-        bool updatesEnabled = site is null && !args.Contains("--no-update");
-        Configure(app, logs, frontend, origin, updatesEnabled);
+        Configure(app, logs, origin, devFiles);
 
         try
         {
             app.StartAsync().GetAwaiter().GetResult();
-            var updater = !updatesEnabled
-                ? Task.CompletedTask
-                : frontend.RunAsync(app.Lifetime.ApplicationStopping);
             var monitor = logs.MonitorAsync(app.Lifetime.ApplicationStopping);
             if (headless)
             {
@@ -73,7 +71,7 @@ internal static class Program
                 Application.Run();
             }
             app.StopAsync().GetAwaiter().GetResult();
-            try { Task.WhenAll(updater, monitor).GetAwaiter().GetResult(); }
+            try { monitor.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { }
         }
         catch (Exception error)
@@ -88,9 +86,11 @@ internal static class Program
         }
     }
 
-    private static void Configure(WebApplication app, LogSource logs, FrontendStore frontend, string origin, bool updatesEnabled)
+    private static void Configure(WebApplication app, LogSource logs, string origin, PhysicalFileProvider? devFiles)
     {
         string host = new Uri(origin).Authority;
+        var sites = Mirrors.Select(url => new { url = url.AbsoluteUri, session = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) }).ToArray();
+        var sessions = sites.ToDictionary(site => new Uri(site.url).GetLeftPart(UriPartial.Authority), site => site.session, StringComparer.Ordinal);
         app.Use(async (context, next) =>
         {
             var request = context.Request;
@@ -103,26 +103,46 @@ internal static class Program
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.XContentTypeOptions = "nosniff";
             context.Response.Headers["X-Frame-Options"] = "DENY";
-            if (request.Path.StartsWithSegments("/local-api") &&
-                (request.Headers["X-Wakfu-Local"] != "1" ||
-                 (request.Headers.ContainsKey("Origin") && request.Headers.Origin != origin) ||
-                 (request.Headers.ContainsKey("Sec-Fetch-Site") && request.Headers["Sec-Fetch-Site"] != "same-origin")))
+            if (request.Path.StartsWithSegments("/local-api"))
             {
+                string source = request.Headers.Origin.ToString();
+                bool remoteReadable = request.Path.Value is "/local-api/status" or "/local-api/logs/wakfu.log" or "/local-api/logs/wakfu_chat.log";
+                if (remoteReadable && sessions.TryGetValue(source, out string? session))
+                {
+                    var headers = context.Response.Headers;
+                    headers.Vary = "Origin";
+                    headers.AccessControlAllowOrigin = source;
+                    if (HttpMethods.IsOptions(request.Method) && request.Headers.AccessControlRequestMethod == "GET" &&
+                        request.Headers.AccessControlRequestHeaders.ToString().Equals("x-wakfu-session", StringComparison.OrdinalIgnoreCase))
+                    {
+                        headers.AccessControlAllowMethods = "GET";
+                        headers.AccessControlAllowHeaders = "X-Wakfu-Session";
+                        if (request.Headers["Access-Control-Request-Private-Network"] == "true")
+                            headers["Access-Control-Allow-Private-Network"] = "true";
+                        context.Response.StatusCode = 204;
+                        return;
+                    }
+                    string supplied = request.Headers["X-Wakfu-Session"].ToString();
+                    if (HttpMethods.IsGet(request.Method) && supplied.Length == session.Length &&
+                        CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(supplied), System.Text.Encoding.ASCII.GetBytes(session)))
+                    {
+                        await next(context);
+                        return;
+                    }
+                }
+                else if (request.Headers["X-Wakfu-Local"] == "1" && (source == "" || source == origin) &&
+                    (!request.Headers.ContainsKey("Sec-Fetch-Site") || request.Headers["Sec-Fetch-Site"] == "same-origin"))
+                {
+                    await next(context);
+                    return;
+                }
                 context.Response.StatusCode = 403;
                 return;
             }
             await next(context);
         });
 
-        app.MapGet("/local-api/status", () => Results.Json(new { protocol = 1, source = logs.Status(), frontend = frontend.Status }));
-        if (updatesEnabled)
-        {
-            app.MapPost("/local-api/frontend/check", async () =>
-            {
-                await frontend.CheckAsync(app.Lifetime.ApplicationStopping);
-                return Results.NoContent();
-            });
-        }
+        app.MapGet("/local-api/status", () => Results.Json(new { protocol = 1, source = logs.Status() }));
         app.MapGet("/local-api/logs/{name}", IResult (string name, string? generation, long? start, long? end) =>
         {
             if (!LogSource.Names.Contains(name)) return Results.NotFound();
@@ -137,37 +157,26 @@ internal static class Program
             catch (UnauthorizedAccessException) { return Results.StatusCode(503); }
         });
 
-        async Task<IResult> Index(HttpContext context)
+        IResult Launch(HttpContext context, string mode)
         {
-            var build = frontend.Active;
-            string? path = build is null ? null : await frontend.ResolveAssetAsync(build, "index.html", context.RequestAborted);
-            if (path is null || !File.Exists(path))
-            {
-                var stream = typeof(Program).Assembly.GetManifestResourceStream("WakfuCompanion.Startup")!;
-                return Results.Stream(stream, "text/html; charset=utf-8");
-            }
-            string html = File.ReadAllText(path).Replace("<head>",
-                $"<head><base href=\"/web/{build!.Id}/\"><meta name=\"wakfu-local-helper\" content=\"1\">",
-                StringComparison.Ordinal);
+            if (mode is not ("auto" or "github" or "oracle" or "test")) return Results.NotFound();
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+                "img-src https://smiorld.github.io https://t2chips.flashhub.net; frame-ancestors 'none'; base-uri 'none'";
+            using var stream = typeof(Program).Assembly.GetManifestResourceStream("WakfuCompanion.Launch")!;
+            using var reader = new StreamReader(stream);
+            string html = reader.ReadToEnd().Replace("__WAKFU_SITES__", JsonSerializer.Serialize(sites), StringComparison.Ordinal)
+                .Replace("__WAKFU_MODE__", JsonSerializer.Serialize(mode), StringComparison.Ordinal);
             return Results.Content(html, "text/html; charset=utf-8");
         }
-        app.MapGet("/", (Delegate)Index);
-        app.MapGet("/index.html", (Delegate)Index);
-        var types = new FileExtensionContentTypeProvider();
-        app.MapGet("/web/{id}/{**asset}", async Task<IResult> (HttpContext context, string id, string? asset) =>
+
+        app.MapGet("/launch/{mode}", Launch);
+        if (devFiles is null) app.MapGet("/", IResult (HttpContext context) => Launch(context, "auto"));
+        else
         {
-            var build = frontend.GetBuild(id);
-            if (build is null || string.IsNullOrWhiteSpace(asset)) return Results.NotFound();
-            try
-            {
-                string? file = await frontend.ResolveAssetAsync(build, asset, context.RequestAborted);
-                if (file is null) return Results.NotFound();
-                if (build.Id != "development") context.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
-                return Results.File(file, types.TryGetContentType(asset, out string? type) ? type : "application/octet-stream");
-            }
-            catch (IOException) { return Results.StatusCode(502); }
-            catch (UnauthorizedAccessException) { return Results.StatusCode(503); }
-        });
+            app.UseStaticFiles(new StaticFileOptions { FileProvider = devFiles, RequestPath = "/dev" });
+            app.MapGet("/", () => Results.Content(File.ReadAllText(Path.Combine(devFiles.Root, "index.html")).Replace("<head>",
+                "<head><base href=\"/dev/\"><meta name=\"wakfu-local-helper\" content=\"1\">", StringComparison.Ordinal), "text/html; charset=utf-8"));
+        }
     }
 
     private static NotifyIcon CreateTray(LogSource logs)
@@ -175,6 +184,10 @@ internal static class Program
         using var stream = typeof(Program).Assembly.GetManifestResourceStream("WakfuCompanion.favicon.ico");
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开沃土伴侣", null, (_, _) => Open(Origin));
+        menu.Items.Add("打开 GitHub Pages", null, (_, _) => Open(Origin + "/launch/github"));
+        menu.Items.Add("打开 Oracle", null, (_, _) => Open(Origin + "/launch/oracle"));
+        menu.Items.Add("测试站点连通性", null, (_, _) => Open(Origin + "/launch/test"));
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("打开日志目录", null, (_, _) =>
         {
             logs.Status();

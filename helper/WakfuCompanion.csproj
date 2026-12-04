@@ -11,6 +11,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Remove="Cleanup.cs" />
     <EmbeddedResource Include="../public/favicon.ico" Link="favicon.ico" />
-    <EmbeddedResource Include="startup.html" LogicalName="WakfuCompanion.Startup" />
+    <EmbeddedResource Include="launch.html" LogicalName="WakfuCompanion.Launch" />
   </ItemGroup>
 </Project>

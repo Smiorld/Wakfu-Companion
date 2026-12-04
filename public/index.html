@@ -38,6 +38,7 @@
               <div id="drop-zone-file-status" class="setup-log-status"></div>
             </div>
           </div>
+          <a id="local-companion-connect" class="tracker-action-btn" hidden>连接本机 Helper</a>
           <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #333; color: #aaa; font-size: 0.85rem; line-height: 1.7">
             <div>原作者：Nexus-Hub <a href="https://github.com/Nexus-Hub/Wakfu-Companion" target="_blank" rel="noopener noreferrer" style="color: var(--accent, #00e1ff)">GitHub</a></div>
             <div>汉化、修复版作者：T2薯条 | QQ：1541599745</div>
@@ -53,8 +54,8 @@
         <p data-local-directory></p>
         <p><code>wakfu.log</code> · <span data-local-log="wakfu.log"></span></p>
         <p><code>wakfu_chat.log</code> · <span data-local-log="wakfu_chat.log"></span></p>
-        <p>前端 · <span data-local-update></span></p>
         <p class="setup-step-note" data-local-guidance hidden></p>
+        <button class="tracker-action-btn" type="button" data-local-retry hidden>重试本机连接</button>
       </section>
       <p id="local-companion-warning" role="status" hidden></p>
 
@@ -1219,7 +1220,7 @@
 
     <!-- Core -->
     <script src="assets/js/core/professions.js?v=20260716b"></script>
-    <script src="assets/js/modules/localCompanion.js?v=20261204b"></script>
+    <script src="assets/js/modules/localCompanion.js?v=20261204c"></script>
     <script src="assets/js/core/main.js?v=20261204b"></script>
   </body>
 </html>

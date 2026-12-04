@@ -1,55 +1,25 @@
-# 沃土伴侣本体
+# 沃土伴侣 Helper
 
-独立的 Windows 托盘程序。它从本机读取沃土日志，在浏览器打开
-`http://127.0.0.1:18432/`。战斗、聊天、材料和部族仍通过现有网页 JS 处理。
+Windows 托盘程序。Helper 只读本机日志，不下载、缓存或更新网页前端。浏览器直接打开 GitHub Pages 或 Oracle。
 
-## 运行
+## 使用
 
-在仓库根目录运行开发版（需要 .NET 8 SDK）：
+- 双击 `WakfuCompanion.exe`。浏览器会并行测试两个站点，GitHub Pages 在限定时间内可达则优先打开，否则尝试 Oracle。
+- 右键托盘图标可以指定打开 GitHub Pages、指定打开 Oracle，或查看两个站点的连通性测试。测试不会自动换站。
+- 第一次打开站点时，Chrome 或 Edge 可能要求允许访问本机。请允许该站连接 Helper。手动访问官网时，可用「连接本机 Helper」连接。已连接的标签页按 F5 不会切站。
+- 日志默认位于 `%AppData%\zaap\gamesLogs\wakfu\logs`。找不到时，可以在托盘选择包含 `wakfu.log` 和 `wakfu_chat.log` 的目录。
+- 两个网站的浏览器存储相互独立，切站不会同步追踪器或设置，可以使用网页已有的导入导出功能。
 
-```powershell
-dotnet run --project helper/WakfuCompanion.csproj -- --site public
-```
+## 打包和发布
 
-或生成 Windows x64 便携包：
+在仓库根目录运行 `.\helper\build-portable.ps1`，或用 `dotnet run --project helper/WakfuCompanion.csproj -- --site public` 启动同源开发版。调试支持 `--headless`、`--logs <目录>` 和 `--state <目录>`。
 
-```powershell
-.\helper\build-portable.ps1
-```
+Windows x64 便携版自带 .NET，无需安装运行库或重启。推送到 `master` 或 `main` 会自动把 `public/` 发布到两个网站。网站更新不需要重新发布 EXE。
 
-双击输出目录里的 `WakfuCompanion.exe`。Windows x64 便携版自带 .NET 运行库，
-无需预装 .NET 或重启，不包含完整网页。
+Helper 运行时可用 `node tests/helper/browser-launch-smoke.mjs` 检查选站、配对和回环接口。
 
-首次连接时，内置状态页显示启动资源的加载进度。首页、脚本和样式备齐后自动打开主界面，
-其余文件在页面请求时加载。已有启动缓存时可以离线打开，未曾加载的资源须联网。
-开发者可用 `--site public` 直接启动仓库里的前端。
-调试可以加 `--headless`、`--no-update`、`--logs <目录>` 和 `--state <目录>`。
-运行 `dotnet run --project tests/helper/FrontendStoreSmoke.csproj` 可测试双镜像、按需加载和缓存。
-
-## 读档和更新
-
-- 自动在 Windows 的 Roaming AppData 下寻找 Zaap 的沃土日志，默认目录为
-  `%AppData%\zaap\gamesLogs\wakfu\logs`。找不到或有多套客户端时，可以用托盘的
-  「选择日志目录」指定同时包含两份日志的文件夹。网页底部的「本地服务」显示实际选中的目录。
-- Helper 只处理完整行，日志缩短或内容被替换后会生成新文件代次。浏览器在同一标签按 F5 时
-  会接回两份日志的进度，重建当前战斗和最近战斗历史。关闭网页期间本体仍可访问文件，
-  第一期的解析仍由网页执行。
-- 两份原始日志只经同源回环接口提供给本地网页。该地址和原 GitHub Pages 的浏览器存储分开，
-  首次切换可用页面已有的追踪器、生产计算等导入导出功能迁移数据。
-- 推送到 `master` 或 `main` 会自动发布到 GitHub Pages 和 Oracle。两边都运行
-  `helper/build-frontend.py`，发布普通网页、`frontend-latest.json`、不可变的版本清单和
-  按 SHA-256 寻址的资源。Oracle 先发布资源再切换最新指针，并保留历史清单和资源。
-- Helper 优先下载 gzip 版清单，解压后按原清单的 SHA-256 校验。普通 JSON 仍保留，兼容旧版。
-- Helper 启动及每 30 分钟检查镜像。启动资源校验通过才启用新版，已打开的页面仍使用
-  原版本清单。资源从首选镜像获取，失败则向另一镜像请求同一个哈希；相同内容跨版本复用。
-  断网或更新失败时继续使用已有缓存。旧 ZIP 协议的现有本地缓存也可以启动。
-- 本期更新只替换网页资源，不替换可执行文件。状态及下载缓存保存在
-  `%LocalAppData%\WakfuCompanion`。挂机神器是独立项目。
-- 正常启动直接显示主界面。服务失联或日志持续不可读时，页面才显示对应的操作提示。
+Helper 只在回环地址监听。跨源日志请求必须来自指定的 GitHub Pages 或 Oracle 来源，并携带该进程生成的站点专属配对凭证。游戏日志由网页在用户电脑上解析，Helper 不把原始日志发往镜像服务器。
 
 ## 清理
 
-从托盘退出后运行 `WakfuCompanionCleanup.exe`。确认后，它清除 `%LocalAppData%\WakfuCompanion` 中
-的网页缓存、更新和日志目录偏好，以及 `%TEMP%\.net\WakfuCompanion` 的运行库临时文件。
-便携包里的两个 EXE 可在退出后直接删除。若要同时移除网页设置，在浏览器清除
-`http://127.0.0.1:18432` 的站点数据。游戏原始日志不在这些位置。
+退出托盘程序后运行 `WakfuCompanionCleanup.exe`，可清除目录偏好、旧版网页缓存和临时运行库。游戏日志不会删除。网页设置可以在对应站点的浏览器设置中单独清除。

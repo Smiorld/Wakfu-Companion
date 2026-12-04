@@ -21,16 +21,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Stage frontend and immutable update assets
-        run: python3 helper/build-frontend.py tmp/frontend-site
 
       - name: Upload static site artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: tmp/frontend-site
+          path: public
 
   deploy:
     needs: build
