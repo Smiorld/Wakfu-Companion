@@ -23,5 +23,7 @@ wakfu_chat.log*.sample
 *.sample
 AGENT.md
 __pycache__/
+helper/bin/
+helper/obj/
 *.pyc
 tmp/

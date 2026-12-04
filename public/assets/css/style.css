@@ -5449,6 +5449,49 @@ body.pip-window .empty-state {
 }
 
 /* --- Floating Window Styles --- */
+#local-companion-btn {
+  pointer-events: auto;
+}
+
+:root:has(meta[name="wakfu-local-helper"]) #setup-panel {
+  display: none;
+}
+
+#local-companion-warning {
+  position: fixed;
+  z-index: 100;
+  bottom: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-bg);
+  color: var(--text-color);
+}
+
+#local-companion-window {
+  width: min(420px, calc(100vw - 24px));
+  margin: auto;
+  padding: 16px;
+  color: var(--text-color);
+}
+
+#local-companion-window:not([open]) {
+  display: none;
+}
+
+#local-companion-window form {
+  align-self: flex-end;
+}
+
+#local-companion-status [data-local-directory] {
+  overflow-wrap: anywhere;
+}
+
 .floating-window {
   position: fixed;
   z-index: 2000; /* Above everything else */

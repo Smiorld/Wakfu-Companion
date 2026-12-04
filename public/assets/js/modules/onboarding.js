@@ -617,11 +617,11 @@ function bindOnboardingHelpButton() {
   });
 }
 
-window.onboardingAfterLogsImported = function onboardingAfterLogsImported() {
+window.onboardingAfterLogsImported = function onboardingAfterLogsImported({ showHint = true } = {}) {
   ensureOnboardingHelpButtonVisible();
   bindOnboardingHelpButton();
 
-  if (!onboardingBootstrapped) {
+  if (showHint && !onboardingBootstrapped) {
     onboardingBootstrapped = true;
     window.setTimeout(() => {
       showOnboardingHint();

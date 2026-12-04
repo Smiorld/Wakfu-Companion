@@ -273,6 +273,7 @@ function disablePasswordManagerPrompts() {
 // --- INITIALIZATION ---
 document.addEventListener("DOMContentLoaded", () => {
   initializeDualFilePromptUI();
+  if (typeof startLocalCompanion === "function") startLocalCompanion();
   disablePasswordManagerPrompts();
 
   if (typeof initMonsterDatabase === "function") initMonsterDatabase();
@@ -360,6 +361,7 @@ dropZone.addEventListener("dragover", (event) => event.preventDefault());
 
 dropZone.addEventListener("drop", async (event) => {
   event.preventDefault();
+  if (typeof isLocalCompanion !== "undefined" && isLocalCompanion) return;
   const items = Array.from(event.dataTransfer.items || []).filter(
     (item) => item.kind === "file"
   );
@@ -447,12 +449,15 @@ function returnToLogDrop() {
   activeFilename.textContent = "日志读取中断，请重新拖入两份日志";
   liveIndicator.style.display = "none";
   dropZone.style.display = "block";
-  setupPanel.style.display = "block";
+  if (typeof isLocalCompanion === "undefined" || !isLocalCompanion) {
+    setupPanel.style.display = "block";
+  }
 }
 
 async function startTracking(mainLogHandle, nextChatHandle) {
-  fileHandle = mainLogHandle;
-  chatFileHandle = nextChatHandle;
+  const localFiles = typeof isLocalCompanion !== "undefined" && isLocalCompanion
+    ? await Promise.all([mainLogHandle.getFile(), nextChatHandle.getFile()])
+    : null;
   resetPendingDropHandles();
   renderPendingDropStatus();
 
@@ -470,18 +475,26 @@ async function startTracking(mainLogHandle, nextChatHandle) {
   chatList.innerHTML = '<div class="empty-state">\u7b49\u5f85\u804a\u5929\u65e5\u5fd7...</div>';
 
   try {
-    const mainFile = await mainLogHandle.getFile();
+    const mainFile = localFiles?.[0] ?? await mainLogHandle.getFile();
     if (typeof window.bootstrapCombatHistoryFromFile === "function") {
       await window.bootstrapCombatHistoryFromFile(mainFile);
     }
-    fileOffset = mainFile.size;
+    mainFileGeneration = mainFile.generation;
+    fileOffset = mainLogHandle.loadCursor?.(mainFile) ?? mainFile.size;
+    combatReplayBoundary = fileOffset < mainFile.size ? mainFile.size : 0;
+    mainLogHandle.saveCursor?.(mainFile, fileOffset);
   } catch (error) {
-    fileOffset = 0;
+    console.warn("Combat history replay failed:", error);
+    mainFileGeneration = localFiles?.[0].generation;
+    fileOffset = localFiles?.[0].size ?? 0;
+    combatReplayBoundary = 0;
   }
 
   try {
-    const chatFile = await nextChatHandle.getFile();
-    chatFileOffset = chatFile.size;
+    const chatFile = localFiles?.[1] ?? await nextChatHandle.getFile();
+    chatFileGeneration = chatFile.generation;
+    chatFileOffset = nextChatHandle.loadCursor?.(chatFile) ?? chatFile.size;
+    nextChatHandle.saveCursor?.(chatFile, chatFileOffset);
   } catch (error) {
     chatFileOffset = 0;
   }
@@ -492,6 +505,8 @@ async function startTracking(mainLogHandle, nextChatHandle) {
   permissionStrikeCount = 0;
   chatPermissionStrikeCount = 0;
 
+  fileHandle = mainLogHandle;
+  chatFileHandle = nextChatHandle;
   if (parseIntervalId) clearInterval(parseIntervalId);
   parseIntervalId = setInterval(parseTrackedFiles, 500);
   parseTrackedFiles();
@@ -506,7 +521,9 @@ async function startTracking(mainLogHandle, nextChatHandle) {
   }
 
   if (typeof window.onboardingAfterLogsImported === "function") {
-    window.onboardingAfterLogsImported();
+    window.onboardingAfterLogsImported({
+      showHint: typeof isLocalCompanion === "undefined" || !isLocalCompanion,
+    });
   }
 }
 

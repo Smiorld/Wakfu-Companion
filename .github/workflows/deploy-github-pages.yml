@@ -26,6 +26,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Stage frontend and update package
+        run: python3 helper/build-frontend.py tmp/frontend-site
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -33,7 +38,7 @@ jobs:
       - name: Upload static site artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: tmp/frontend-site
 
       - name: Deploy to GitHub Pages
         id: deployment

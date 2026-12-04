@@ -24,6 +24,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Stage frontend and update package
+        run: python3 helper/build-frontend.py tmp/frontend-site
 
       - name: Prepare SSH key
         shell: bash
@@ -58,9 +63,13 @@ jobs:
         run: |
           set -euo pipefail
           PORT="${ORACLE_PORT:-22}"
-          rsync -az --delete \
+          rsync -az --delete-delay --delay-updates --exclude frontend-update.json --filter='protect /frontend-*.zip' \
             -e "ssh -i ~/.ssh/oracle_actions_key -p $PORT -o BatchMode=yes" \
-            public/ \
+            tmp/frontend-site/ \
+            "$ORACLE_USER@$ORACLE_HOST:$ORACLE_STATIC_PATH/"
+          rsync -az \
+            -e "ssh -i ~/.ssh/oracle_actions_key -p $ORACLE_PORT -o BatchMode=yes" \
+            tmp/frontend-site/frontend-update.json \
             "$ORACLE_USER@$ORACLE_HOST:$ORACLE_STATIC_PATH/"
 
       - name: Verify remote index

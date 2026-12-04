@@ -1293,6 +1293,10 @@ function parseWakfuLogTimestamp(line) {
   return parsed.getTime();
 }
 
+let mainFileGeneration;
+let chatFileGeneration;
+let combatReplayBoundary = 0;
+
 async function parseFile() {
   const now = Date.now();
   if (isReading) {
@@ -1308,39 +1312,45 @@ async function parseFile() {
   window.lastReadTime = now;
 
   try {
-    if (!fileHandle) return;
+    const handle = fileHandle;
+    if (!handle) return;
 
-    const file = await fileHandle.getFile();
+    const file = await handle.getFile();
+    if (handle !== fileHandle) return;
 
     // Success: Reset error counter
     permissionStrikeCount = 0;
 
-    if (file.size < fileOffset) {
+    if (file.generation !== mainFileGeneration || file.size < fileOffset) {
       // The log file was truncated, replaced, or recreated while we were
       // tracking it. Reset the offset so the new tail can be consumed again.
       console.warn(
         `[Nexus] Log file size shrank from ${fileOffset} to ${file.size}. Resetting read offset.`
       );
       fileOffset = 0;
+      combatReplayBoundary = 0;
+      mainFileGeneration = file.generation;
       if (typeof logLineCache !== "undefined") logLineCache.clear();
       if (typeof combatLineCache !== "undefined") combatLineCache.clear();
     }
 
     if (file.size > fileOffset) {
-      const blob = file.slice(fileOffset, file.size);
-      const text = await blob.text();
-
-      // Optimization: Manual split to avoid memory retention issues
-      const lines = text.split(/\r?\n/);
-
-      for (let i = 0; i < lines.length; i++) {
-        // Detach string from memory blob
-        const cleanLine = (" " + lines[i]).slice(1);
-        processLine(cleanLine);
+      const boundary = Math.max(fileOffset, Math.min(combatReplayBoundary, file.size));
+      if (boundary > fileOffset) {
+        const missed = await file.slice(fileOffset, boundary).text();
+        if (handle !== fileHandle) return;
+        for (const line of missed.split(/\r?\n/)) processLine(line, true);
+        fileOffset = boundary;
+        handle.saveCursor?.(file, fileOffset);
       }
 
-      lines.length = 0; // Clear array
+      if (file.size > fileOffset) {
+        const text = await file.slice(fileOffset, file.size).text();
+        if (handle !== fileHandle) return;
+        for (const line of text.split(/\r?\n/)) processLine((" " + line).slice(1));
+      }
       fileOffset = file.size;
+      combatReplayBoundary = 0;
 
       // Batch Update UI
       renderMeter();
@@ -1350,6 +1360,7 @@ async function parseFile() {
         renderTracker();
         trackerDirty = false;
       }
+      handle.saveCursor?.(file, fileOffset);
     }
 
     window.lastReadTime = Date.now();
@@ -1393,22 +1404,26 @@ async function parseChatFile() {
   window.lastChatReadTime = now;
 
   try {
-    if (!chatFileHandle) return;
+    const handle = chatFileHandle;
+    if (!handle) return;
 
-    const file = await chatFileHandle.getFile();
+    const file = await handle.getFile();
+    if (handle !== chatFileHandle) return;
     chatPermissionStrikeCount = 0;
 
-    if (file.size < chatFileOffset) {
+    if (file.generation !== chatFileGeneration || file.size < chatFileOffset) {
       console.warn(
         `[Nexus] Chat log size shrank from ${chatFileOffset} to ${file.size}. Resetting read offset.`
       );
       chatFileOffset = 0;
+      chatFileGeneration = file.generation;
       if (typeof chatLineCache !== "undefined") chatLineCache.clear();
     }
 
     if (file.size > chatFileOffset) {
       const blob = file.slice(chatFileOffset, file.size);
       const text = await blob.text();
+      if (handle !== chatFileHandle) return;
       const lines = text.split(/\r?\n/);
 
       for (let index = 0; index < lines.length; index += 1) {
@@ -1424,6 +1439,7 @@ async function parseChatFile() {
 
       lines.length = 0;
       chatFileOffset = file.size;
+      handle.saveCursor?.(file, chatFileOffset);
     }
 
     window.lastChatReadTime = Date.now();
@@ -1494,13 +1510,13 @@ function processGameServerLine(line) {
   }
 }
 
-function processLine(line) {
+function processLine(line, skipCombat = false) {
   if (!line || line.trim() === "") return;
 
   const lineLower = line.toLowerCase();
 
   const battleJustFinished =
-    isCombatChannelLine(line, lineLower) && isBattleEndContent(line);
+    !skipCombat && isCombatChannelLine(line, lineLower) && isBattleEndContent(line);
 
   if (typeof processSessionLog === "function") {
     processSessionLog(line);
@@ -1533,7 +1549,7 @@ function processLine(line) {
 
     if (isLoot) {
       processItemLog(line);
-    } else if (isCombat) {
+    } else if (isCombat && !skipCombat) {
       processFightLog(line);
     }
 

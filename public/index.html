@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>沃土伴侣 | T2薯条</title>
     <link rel="stylesheet" href="assets/vendor/driverjs/driver.css?v=20260630a" />
-    <link rel="stylesheet" href="assets/css/style.css?v=20260710a" />
+    <link rel="stylesheet" href="assets/css/style.css?v=20261204b" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
   </head>
   <body>
@@ -45,6 +45,18 @@
         </div>
 
       </div>
+      <dialog id="local-companion-window" class="floating-window" aria-label="本地服务">
+        <form method="dialog"><button class="close-modal" aria-label="关闭">×</button></form>
+      </dialog>
+      <section id="local-companion-status" class="setup-step" hidden>
+        <h3 data-local-heading>正在寻找沃土日志</h3>
+        <p data-local-directory></p>
+        <p><code>wakfu.log</code> · <span data-local-log="wakfu.log"></span></p>
+        <p><code>wakfu_chat.log</code> · <span data-local-log="wakfu_chat.log"></span></p>
+        <p>前端 · <span data-local-update></span></p>
+        <p class="setup-step-note" data-local-guidance hidden></p>
+      </section>
+      <p id="local-companion-warning" role="status" hidden></p>
 
       <!-- 3-Column Layout -->
       <div class="panels-container">
@@ -718,6 +730,7 @@
         <!-- Tracking Label -->
         <span style="color: var(--accent); font-weight: bold">追踪文件：</span>
         <span id="active-filename" style="margin-left: 5px; color: var(--text-muted)">未选择文件</span>
+        <button id="local-companion-btn" class="add-track-btn" type="button" hidden>本地服务</button>
 
         <!-- Separator -->
         <span class="footer-separator">|</span>
@@ -1196,16 +1209,17 @@
     <script src="assets/docs/azure-translator-setup-guide.js?v=20260619b"></script>
     <script src="assets/js/modules/chat.js?v=20260722b"></script>
     <script src="assets/js/modules/broadcast.js?v=20260716d"></script>
-    <script src="assets/js/modules/combat.js?v=20261204a"></script>
+    <script src="assets/js/modules/combat.js?v=20261204b"></script>
     <script src="assets/js/modules/tracker.js?v=20260716b"></script>
     <script src="assets/js/modules/fissureExpectations.js?v=20260716b"></script>
     <script src="assets/js/modules/forecast.js?v=20260725a"></script>
     <script src="assets/js/modules/ui.js?v=20260710a"></script>
     <script src="assets/vendor/driverjs/driver.js.iife.js?v=20260630a"></script>
-    <script src="assets/js/modules/onboarding.js?v=20260704a"></script>
+    <script src="assets/js/modules/onboarding.js?v=20261204b"></script>
 
     <!-- Core -->
     <script src="assets/js/core/professions.js?v=20260716b"></script>
-    <script src="assets/js/core/main.js?v=20261204a"></script>
+    <script src="assets/js/modules/localCompanion.js?v=20261204b"></script>
+    <script src="assets/js/core/main.js?v=20261204b"></script>
   </body>
 </html>
