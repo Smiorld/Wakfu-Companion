@@ -24,7 +24,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Stage frontend and update package
+      - name: Stage frontend and immutable update assets
         run: python3 helper/build-frontend.py tmp/frontend-site
 
       - name: Upload static site artifact

@@ -4,8 +4,9 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $repo
 try {
-    dotnet publish helper/WakfuCompanion.csproj -c Release -r win-x64 --self-contained false `
-        -p:PublishSingleFile=true -p:DebugType=None -o $Output
+    dotnet publish helper/WakfuCompanion.csproj -c Release -r win-x64 --self-contained true `
+        -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:EnableCompressionInSingleFile=true -p:DebugType=None -o $Output
     if ($LASTEXITCODE -ne 0) { throw "Could not publish the companion." }
 
     $compiler = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"

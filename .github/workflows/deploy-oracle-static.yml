@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Stage frontend and update package
+      - name: Stage frontend and immutable update assets
         run: python3 helper/build-frontend.py tmp/frontend-site
 
       - name: Prepare SSH key
@@ -63,23 +63,27 @@ jobs:
         run: |
           set -euo pipefail
           PORT="${ORACLE_PORT:-22}"
-          rsync -az --delete-delay --delay-updates --exclude frontend-update.json --filter='protect /frontend-*.zip' \
+          rsync -az --delete-delay --delay-updates --exclude /frontend-latest.json \
+            --filter='protect /frontend-assets/***' --filter='protect /frontend-manifests/***' \
+            --filter='protect /frontend-update.json' --filter='protect /frontend-*.zip' \
             -e "ssh -i ~/.ssh/oracle_actions_key -p $PORT -o BatchMode=yes" \
             tmp/frontend-site/ \
             "$ORACLE_USER@$ORACLE_HOST:$ORACLE_STATIC_PATH/"
           rsync -az \
-            -e "ssh -i ~/.ssh/oracle_actions_key -p $ORACLE_PORT -o BatchMode=yes" \
-            tmp/frontend-site/frontend-update.json \
+            -e "ssh -i ~/.ssh/oracle_actions_key -p $PORT -o BatchMode=yes" \
+            tmp/frontend-site/frontend-latest.json \
             "$ORACLE_USER@$ORACLE_HOST:$ORACLE_STATIC_PATH/"
 
-      - name: Verify remote index
+      - name: Verify published index and Helper manifest
         shell: bash
         run: |
           set -euo pipefail
           PORT="${ORACLE_PORT:-22}"
+          MANIFEST=$(python3 -c 'import json; print(json.load(open("tmp/frontend-site/frontend-latest.json"))["sha256"])')
+          CHECKSUMS=$(cd tmp/frontend-site && sha256sum frontend-latest.json "frontend-manifests/$MANIFEST.json")
           ssh \
             -i ~/.ssh/oracle_actions_key \
             -p "$PORT" \
             -o BatchMode=yes \
             "$ORACLE_USER@$ORACLE_HOST" \
-            "test -f '$ORACLE_STATIC_PATH/index.html' && ls -lh '$ORACLE_STATIC_PATH/index.html'"
+            "cd '$ORACLE_STATIC_PATH' && test -f index.html && sha256sum -c -" <<< "$CHECKSUMS"

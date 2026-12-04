@@ -1,4 +1,4 @@
-using System.IO.Compression;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,14 +7,20 @@ namespace WakfuCompanion;
 
 internal sealed class FrontendStore(string? developmentSite, string root, IReadOnlyList<Uri> mirrors) : IDisposable
 {
-    private const int Protocol = 1;
+    private const int Protocol = 2;
+    private const int MaxManifestBytes = 8 * 1024 * 1024;
+    private const int MaxAssetBytes = 32 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false })
+    private readonly HttpClient http = new(new HttpClientHandler
     {
-        Timeout = TimeSpan.FromSeconds(8)
-    };
-    private volatile Build? active = LoadActive(developmentSite, root);
-    private volatile string status = "idle";
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All
+    }) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = MaxAssetBytes };
+    private readonly SemaphoreSlim network = new(8);
+    private readonly SemaphoreSlim[] blobLocks = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1)).ToArray();
+    private volatile Build? active = LoadCached(developmentSite, root);
+    private volatile Build? previous;
+    private volatile UpdateProgress progress = new("idle");
     private int checking;
 
     public object Status
@@ -22,59 +28,99 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
         get
         {
             var build = active;
-            return new { ready = build is not null, version = build?.Release.Version ?? 0, revision = build?.Release.Revision, status };
+            var update = progress;
+            return new { ready = build is not null, version = build?.Version ?? 0, revision = build?.Revision,
+                status = update.Status, downloadedBytes = update.PreparedBytes, totalBytes = update.TotalBytes };
         }
     }
     public Build? Active => active;
 
-    private static Build? LoadActive(string? developmentSite, string root)
+    private static bool IsHash(string? value) => value is { Length: 64 } &&
+        value.All(c => c is >= 'a' and <= 'f' or >= '0' and <= '9');
+
+    private static bool Matches(byte[] data, string hash) =>
+        Convert.ToHexString(SHA256.HashData(data)).Equals(hash, StringComparison.OrdinalIgnoreCase);
+
+    private static string ManifestUrl(string hash) => $"frontend-manifests/{hash}.json";
+    private static string BlobUrl(string hash) => $"frontend-assets/{hash[..2]}/{hash[2..]}";
+    private static string ManifestPath(string root, string hash) => Path.Combine(root, ManifestUrl(hash));
+
+    private static Manifest? ParseManifest(byte[] data, string id)
     {
-        if (developmentSite is not null)
-            return new Build(developmentSite, new Release(0, "development", Protocol, "", ""));
+        if (data.Length > MaxManifestBytes || !Matches(data, id)) return null;
+        var manifest = JsonSerializer.Deserialize<Manifest>(data, Json);
+        if (manifest is not { Protocol: Protocol, Version: > 0, Revision.Length: 40, Files: not null, Startup.Length: > 0 } ||
+            !manifest.Startup.Contains("index.html", StringComparer.Ordinal) ||
+            manifest.Startup.Any(path => path is null || !manifest.Files.ContainsKey(path)) ||
+            manifest.Files.Values.Any(asset => asset is null || !IsHash(asset.Sha256) || asset.Size is < 0 or > MaxAssetBytes))
+            return null;
+        return manifest;
+    }
+
+    private static Build? ReadBuild(string root, string id)
+    {
+        if (!IsHash(id)) return null;
+        try
+        {
+            if (ParseManifest(File.ReadAllBytes(ManifestPath(root, id)), id) is { } manifest)
+                return new(id, manifest.Version, manifest.Revision, manifest, null, null);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        return null;
+    }
+
+    private static Build? LoadCached(string? site, string root)
+    {
+        if (site is not null) return new("development", 0, "development", null, null, site);
+        try
+        {
+            string id = File.ReadAllText(Path.Combine(root, "active-v2.txt")).Trim();
+            if (ReadBuild(root, id) is { Manifest: { } manifest } build &&
+                manifest.Startup.All(path => IsCached(root, manifest.Files[path]))) return build;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
 
         try
         {
             string id = File.ReadAllText(Path.Combine(root, "active.txt")).Trim();
-            return FindBuild(root, id);
+            return ReadLegacyBuild(root, id);
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         return null;
     }
 
-    private static Build? ReadBuild(string directory)
+    // Keep an already-installed ZIP build usable during the protocol transition.
+    private static Build? ReadLegacyBuild(string root, string id)
     {
-        if (!File.Exists(Path.Combine(directory, "index.html")) ||
-            !File.Exists(Path.Combine(directory, "frontend-release.json"))) return null;
+        if (!IsHash(id)) return null;
         try
         {
-            var release = JsonSerializer.Deserialize<Release>(
-                File.ReadAllText(Path.Combine(directory, "frontend-release.json")), Json);
-            return release is { Protocol: Protocol } ? new Build(directory, release) : null;
+            string directory = Path.Combine(root, id);
+            if (!File.Exists(Path.Combine(directory, "index.html"))) return null;
+            var legacy = JsonSerializer.Deserialize<Release>(File.ReadAllText(Path.Combine(directory, "frontend-release.json")), Json);
+            if (legacy is { Protocol: 1, Version: > 0, Sha256: not null } && legacy.Sha256 == id)
+                return new(id, legacy.Version, legacy.Revision, null, null, directory);
         }
-        catch (JsonException) { return null; }
-    }
-
-    private static Build? FindBuild(string root, string id)
-    {
-        if (id.Length != 64 || !id.All(Uri.IsHexDigit)) return null;
-        return ReadBuild(Path.Combine(root, id));
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        return null;
     }
 
     public Build? GetBuild(string id)
     {
         var current = active;
-        if (id == current?.Id) return current;
-        return FindBuild(root, id);
+        if (current?.Id == id) return current;
+        var retained = previous;
+        if (retained?.Id == id) return retained;
+        retained = ReadBuild(root, id) ?? ReadLegacyBuild(root, id);
+        if (retained is not null) previous = retained;
+        return retained;
     }
 
     public async Task RunAsync(CancellationToken stop)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
-        do
-        {
-            await CheckAsync(stop);
-        } while (await timer.WaitForNextTickAsync(stop));
+        do { await CheckAsync(stop); }
+        while (await timer.WaitForNextTickAsync(stop));
     }
 
     public async Task CheckAsync(CancellationToken stop)
@@ -86,14 +132,18 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
 
     private async Task DownloadNewerAsync(CancellationToken stop)
     {
-        status = "checking";
+        progress = new("checking");
         var candidates = await Task.WhenAll(mirrors.Select(async mirror =>
         {
             try
             {
-                var release = await http.GetFromJsonAsync<Release>(
-                    new Uri(mirror, "frontend-update.json"), stop);
-                return (mirror, release: Valid(release) ? release : null);
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(mirror, "frontend-latest.json"));
+                request.Headers.CacheControl = new() { NoCache = true };
+                using var response = await http.SendAsync(request, stop);
+                response.EnsureSuccessStatusCode();
+                var release = await response.Content.ReadFromJsonAsync<Release>(Json, stop);
+                return (mirror, release: release is { Protocol: Protocol, Version: > 0, Revision.Length: 40 } &&
+                    IsHash(release.Sha256) ? release : null);
             }
             catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException)
             {
@@ -102,91 +152,126 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
         }));
 
         bool failed = false;
+        var attempted = new HashSet<string>();
         foreach (var (mirror, release) in candidates.OrderByDescending(candidate => candidate.release?.Version))
         {
             if (stop.IsCancellationRequested) return;
-            if (release is null || release.Version <= (active?.Release.Version ?? 0)) continue;
+            var current = active;
+            if (release is null || (current is not null && (release.Version < current.Version ||
+                (release.Version == current.Version && current.Manifest is not null))) || !attempted.Add(release.Sha256)) continue;
             try
             {
-                status = "downloading";
                 active = await InstallAsync(mirror, release, stop);
-                status = "updated";
+                progress = new("updated");
                 return;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or
-                InvalidDataException or HttpRequestException or OperationCanceledException)
-            {
-                failed = true;
-            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+                HttpRequestException or JsonException or OperationCanceledException) { failed = true; }
         }
-        status = failed ? "failed" : candidates.Any(entry => entry.release is not null) ? "current" : "offline";
+        progress = new(failed ? "failed" : candidates.Any(entry => entry.release is not null) ? "current" : "offline");
     }
-
-    private static bool Valid(Release? release) => release is { Protocol: Protocol, Version: > 0, Sha256.Length: 64 } &&
-        release.Sha256.All(Uri.IsHexDigit) && release.Package == $"frontend-{release.Version}.zip";
 
     private async Task<Build> InstallAsync(Uri mirror, Release release, CancellationToken stop)
     {
-        var stage = Path.Combine(root, $".stage-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(stage);
+        progress = new("manifest");
+        var data = await FetchVerifiedAsync(ManifestUrl(release.Sha256), release.Sha256, null, mirror, stop);
+        var manifest = ParseManifest(data, release.Sha256);
+        if (manifest is null || manifest.Version != release.Version || manifest.Revision != release.Revision)
+            throw new InvalidDataException("Frontend manifest does not match release.");
+
+        var needed = manifest.Startup.Select(path => manifest.Files[path]).DistinctBy(asset => asset.Sha256)
+            .Where(asset => !IsCached(root, asset)).ToArray();
+        long total = needed.Sum(asset => (long)asset.Size);
+        long prepared = 0;
+        var build = new Build(release.Sha256, release.Version, release.Revision, manifest, mirror, null);
+        progress = new("downloading", 0, total);
+        await Parallel.ForEachAsync(needed, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = stop },
+            async (asset, token) =>
+            {
+                await EnsureBlobAsync(asset, build.PreferredMirror, token);
+                lock (needed)
+                {
+                    prepared += asset.Size;
+                    progress = new("downloading", prepared, total);
+                }
+            });
+
+        progress = new("activating");
+        await WriteAtomicAsync(ManifestPath(root, build.Id), data, stop);
+        await WriteAtomicAsync(Path.Combine(root, "active-v2.txt"), System.Text.Encoding.ASCII.GetBytes(build.Id), stop);
+        return build;
+    }
+
+    public async Task<string?> ResolveAssetAsync(Build build, string path, CancellationToken stop)
+    {
+        if (build.Directory is { } directory)
+        {
+            if (Path.IsPathRooted(path) || path.Contains(':')) return null;
+            string folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)) + Path.DirectorySeparatorChar;
+            string file = Path.GetFullPath(path, folder);
+            return file.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && File.Exists(file) ? file : null;
+        }
+        return build.Manifest!.Files.TryGetValue(path, out var asset) ? await EnsureBlobAsync(asset, build.PreferredMirror, stop) : null;
+    }
+
+    private static bool IsCached(string root, Asset asset)
+    {
+        var file = new FileInfo(Path.Combine(root, BlobUrl(asset.Sha256)));
+        return file.Exists && file.Length == asset.Size;
+    }
+
+    private async Task<string> EnsureBlobAsync(Asset asset, Uri? mirror, CancellationToken stop)
+    {
+        string relative = BlobUrl(asset.Sha256);
+        string file = Path.Combine(root, relative);
+        if (IsCached(root, asset)) return file;
+        var gate = blobLocks[Convert.ToInt32(asset.Sha256[..2], 16)];
+        await gate.WaitAsync(stop);
         try
         {
-            string zip = Path.Combine(stage, "bundle.zip");
-            using (var response = await http.GetAsync(new Uri(mirror, release.Package), HttpCompletionOption.ResponseHeadersRead, stop))
+            if (!IsCached(root, asset))
             {
-                response.EnsureSuccessStatusCode();
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-                timeout.CancelAfter(TimeSpan.FromMinutes(3));
-                await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
-                await using var output = File.Create(zip);
-                byte[] buffer = new byte[64 * 1024];
-                int count;
-                while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
-                {
-                    if (output.Length + count > 128L * 1024 * 1024) throw new InvalidDataException("Update too large.");
-                    await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                }
+                var data = await FetchVerifiedAsync(relative, asset.Sha256, asset.Size, mirror, stop);
+                await WriteAtomicAsync(file, data, stop);
             }
-
-            await using (var input = File.OpenRead(zip))
-                if (!Convert.ToHexString(await SHA256.HashDataAsync(input, stop)).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Update hash mismatch.");
-
-            string extracted = Path.Combine(stage, "site");
-            using (var archive = ZipFile.OpenRead(zip))
-            {
-                if (archive.Entries.Sum(entry => entry.Length) > 256L * 1024 * 1024)
-                    throw new InvalidDataException("Expanded update too large.");
-                archive.ExtractToDirectory(extracted);
-            }
-            var build = ReadBuild(extracted);
-            if (build is null || build.Release.Version != release.Version || build.Release.Revision != release.Revision)
-                throw new InvalidDataException("Update version mismatch.");
-
-            string id = release.Sha256.ToLowerInvariant();
-            string target = Path.Combine(root, id);
-            // Store the transport hash locally so older open tabs can keep using this immutable route.
-            await File.WriteAllTextAsync(Path.Combine(extracted, "frontend-release.json"),
-                JsonSerializer.Serialize(release, Json), stop);
-            if (!Directory.Exists(target)) Directory.Move(extracted, target);
-            var installed = FindBuild(root, id) ?? throw new InvalidDataException("Invalid installed update.");
-            string pointer = Path.Combine(stage, "active.txt");
-            await File.WriteAllTextAsync(pointer, id, stop);
-            File.Move(pointer, Path.Combine(root, "active.txt"), overwrite: true);
-            return installed;
+            return file;
         }
-        finally
+        finally { gate.Release(); }
+    }
+
+    private async Task<byte[]> FetchVerifiedAsync(string path, string hash, int? size, Uri? preferred, CancellationToken stop)
+    {
+        foreach (var mirror in mirrors.OrderByDescending(mirror => mirror == preferred))
         {
-            try { Directory.Delete(stage, recursive: true); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            await network.WaitAsync(stop);
+            try
+            {
+                var data = await http.GetByteArrayAsync(new Uri(mirror, path), stop);
+                if (data.Length <= (size ?? MaxManifestBytes) && (size is null || size == data.Length) && Matches(data, hash))
+                    return data;
+            }
+            catch (Exception error) when (!stop.IsCancellationRequested && (error is HttpRequestException or OperationCanceledException)) { }
+            finally { network.Release(); }
         }
+        throw new IOException($"No mirror supplied the expected frontend file: {path}");
+    }
+
+    private static async Task WriteAtomicAsync(string target, byte[] data, CancellationToken stop)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        string temp = $"{target}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(temp, data, stop);
+            File.Move(temp, target, overwrite: true);
+        }
+        finally { File.Delete(temp); }
     }
 
     public void Dispose() => http.Dispose();
-    public sealed record Release(long Version, string Revision, int Protocol, string Package, string Sha256);
-    public sealed record Build(string Directory, Release Release)
-    {
-        public string Id => string.IsNullOrEmpty(Release.Sha256) ? "development" : Release.Sha256.ToLowerInvariant();
-    }
+    private sealed record UpdateProgress(string Status, long PreparedBytes = 0, long? TotalBytes = null);
+    private sealed record Release(long Version, string Revision, int Protocol, string Sha256);
+    public sealed record Asset(string Sha256, int Size);
+    public sealed record Manifest(long Version, string Revision, int Protocol, string[] Startup, Dictionary<string, Asset> Files);
+    public sealed record Build(string Id, long Version, string Revision, Manifest? Manifest, Uri? PreferredMirror, string? Directory);
 }

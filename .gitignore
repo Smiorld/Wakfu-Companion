@@ -25,5 +25,7 @@ AGENT.md
 __pycache__/
 helper/bin/
 helper/obj/
+tests/helper/bin/
+tests/helper/obj/
 *.pyc
 tmp/

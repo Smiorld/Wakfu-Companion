@@ -17,13 +17,14 @@ dotnet run --project helper/WakfuCompanion.csproj -- --site public
 .\helper\build-portable.ps1
 ```
 
-双击输出目录里的 `WakfuCompanion.exe`。发布包不包含 .NET 和完整网页。运行需要
-[.NET 8 Desktop Runtime 和 ASP.NET Core Runtime（Windows x64）](https://dotnet.microsoft.com/download/dotnet/8.0)。
-缺少运行库时，.NET 启动器会弹出安装提示，无需安装 SDK。
+双击输出目录里的 `WakfuCompanion.exe`。Windows x64 便携版自带 .NET 运行库，
+无需预装 .NET 或重启，不包含完整网页。
 
-首次连接时，内置状态页会显示下载状态。下载并验证完整网页后会自动打开主界面。
-已经下载过的用户可以离线启动。开发者可用 `--site public` 直接启动仓库里的前端。
+首次连接时，内置状态页显示启动资源的加载进度。首页、脚本和样式备齐后自动打开主界面，
+其余文件在页面请求时加载。已有启动缓存时可以离线打开，未曾加载的资源须联网。
+开发者可用 `--site public` 直接启动仓库里的前端。
 调试可以加 `--headless`、`--no-update`、`--logs <目录>` 和 `--state <目录>`。
+运行 `dotnet run --project tests/helper/FrontendStoreSmoke.csproj` 可测试双镜像、按需加载和缓存。
 
 ## 读档和更新
 
@@ -35,9 +36,12 @@ dotnet run --project helper/WakfuCompanion.csproj -- --site public
   第一期的解析仍由网页执行。
 - 两份原始日志只经同源回环接口提供给本地网页。该地址和原 GitHub Pages 的浏览器存储分开，
   首次切换可用页面已有的追踪器、生产计算等导入导出功能迁移数据。
-- GitHub Pages 和 Oracle 发布流程都会运行 `helper/build-frontend.py`，产生同版本的发布清单、
-  ZIP 和 SHA-256。Helper 启动及每 30 分钟检查镜像；新包验证通过才切换。网页刷新加载
-  新版，当前页面使用完整的原版本资源。断网或更新失败时继续用已有的网页。
+- 推送到 `master` 或 `main` 会自动发布到 GitHub Pages 和 Oracle。两边都运行
+  `helper/build-frontend.py`，发布普通网页、`frontend-latest.json`、不可变的版本清单和
+  按 SHA-256 寻址的资源。Oracle 先发布资源再切换最新指针，并保留历史清单和资源。
+- Helper 启动及每 30 分钟检查镜像。启动资源校验通过才启用新版，已打开的页面仍使用
+  原版本清单。资源从首选镜像获取，失败则向另一镜像请求同一个哈希；相同内容跨版本复用。
+  断网或更新失败时继续使用已有缓存。旧 ZIP 协议的现有本地缓存也可以启动。
 - 本期更新只替换网页资源，不替换可执行文件。状态及下载缓存保存在
   `%LocalAppData%\WakfuCompanion`。挂机神器是独立项目。
 - 正常启动直接显示主界面。服务失联或日志持续不可读时，页面才显示对应的操作提示。
@@ -45,6 +49,6 @@ dotnet run --project helper/WakfuCompanion.csproj -- --site public
 ## 清理
 
 从托盘退出后运行 `WakfuCompanionCleanup.exe`。确认后，它清除 `%LocalAppData%\WakfuCompanion` 中
-的网页缓存、更新和日志目录偏好，以及旧版在 `%TEMP%\.net\WakfuCompanion` 的运行库临时文件。
+的网页缓存、更新和日志目录偏好，以及 `%TEMP%\.net\WakfuCompanion` 的运行库临时文件。
 便携包里的两个 EXE 可在退出后直接删除。若要同时移除网页设置，在浏览器清除
 `http://127.0.0.1:18432` 的站点数据。游戏原始日志不在这些位置。

@@ -137,10 +137,10 @@ internal static class Program
             catch (UnauthorizedAccessException) { return Results.StatusCode(503); }
         });
 
-        IResult Index()
+        async Task<IResult> Index(HttpContext context)
         {
             var build = frontend.Active;
-            string? path = build is null ? null : Path.Combine(build.Directory, "index.html");
+            string? path = build is null ? null : await frontend.ResolveAssetAsync(build, "index.html", context.RequestAborted);
             if (path is null || !File.Exists(path))
             {
                 var stream = typeof(Program).Assembly.GetManifestResourceStream("WakfuCompanion.Startup")!;
@@ -151,19 +151,22 @@ internal static class Program
                 StringComparison.Ordinal);
             return Results.Content(html, "text/html; charset=utf-8");
         }
-        app.MapGet("/", Index);
-        app.MapGet("/index.html", Index);
+        app.MapGet("/", (Delegate)Index);
+        app.MapGet("/index.html", (Delegate)Index);
         var types = new FileExtensionContentTypeProvider();
-        app.MapGet("/web/{id}/{**asset}", IResult (string id, string? asset) =>
+        app.MapGet("/web/{id}/{**asset}", async Task<IResult> (HttpContext context, string id, string? asset) =>
         {
             var build = frontend.GetBuild(id);
-            if (build is null || string.IsNullOrWhiteSpace(asset) || asset.Contains(':')) return Results.NotFound();
-            string root = Path.GetFullPath(build.Directory) + Path.DirectorySeparatorChar;
-            if (Path.IsPathRooted(asset)) return Results.NotFound();
-            string file = Path.GetFullPath(asset, root);
-            if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file))
-                return Results.NotFound();
-            return Results.File(file, types.TryGetContentType(file, out string? type) ? type : "application/octet-stream");
+            if (build is null || string.IsNullOrWhiteSpace(asset)) return Results.NotFound();
+            try
+            {
+                string? file = await frontend.ResolveAssetAsync(build, asset, context.RequestAborted);
+                if (file is null) return Results.NotFound();
+                if (build.Id != "development") context.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+                return Results.File(file, types.TryGetContentType(asset, out string? type) ? type : "application/octet-stream");
+            }
+            catch (IOException) { return Results.StatusCode(502); }
+            catch (UnauthorizedAccessException) { return Results.StatusCode(503); }
         });
     }
 
