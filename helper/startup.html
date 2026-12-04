@@ -13,6 +13,9 @@
     output { display: block; margin-top: 8px; color: #aaa; font-size: 14px; font-variant-numeric: tabular-nums; }
     #download { margin: 16px 0; }
     button { color: #121212; background: #00d2ff; border: 0; border-radius: 4px; padding: 8px 14px; cursor: pointer; font: inherit; }
+    details { margin-top: 16px; }
+    summary { cursor: pointer; color: #bdbdbd; }
+    pre { max-height: 12em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -24,6 +27,12 @@
       <output id="download-size"></output>
     </div>
     <button id="retry" type="button" hidden>重新检查</button>
+    <details id="diagnostics" hidden>
+      <summary>下载诊断</summary>
+      <pre id="diagnostics-text"></pre>
+      <button id="copy-diagnostics" type="button">复制诊断</button>
+      <span id="copy-result" role="status"></span>
+    </details>
   </main>
   <script>
     const status = document.getElementById("status");
@@ -31,6 +40,9 @@
     const download = document.getElementById("download");
     const progress = document.getElementById("progress");
     const downloadSize = document.getElementById("download-size");
+    const diagnostics = document.getElementById("diagnostics");
+    const diagnosticsText = document.getElementById("diagnostics-text");
+    const copyResult = document.getElementById("copy-result");
     const headers = { "X-Wakfu-Local": "1" };
     const messages = {
       checking: "正在检查 GitHub Pages 和 Oracle…",
@@ -65,21 +77,38 @@
           }
         }
         retry.hidden = !["failed", "offline", "current"].includes(frontend.status);
+        diagnostics.hidden = retry.hidden || !frontend.diagnostics?.length;
+        if (!diagnostics.hidden) {
+          diagnosticsText.textContent = [
+            `沃土伴侣 · 前端协议 ${frontend.frontendProtocol} · ${frontend.status}`,
+            ...frontend.diagnostics,
+          ].join("\n");
+        }
       } catch {
         status.textContent = "本地服务已断开，请重新打开沃土伴侣本体。";
         download.hidden = true;
         retry.hidden = true;
+        diagnostics.hidden = true;
       }
       setTimeout(check, 1000);
     }
     retry.addEventListener("click", async () => {
       retry.disabled = true;
+      copyResult.textContent = "";
       try {
         await fetch("/local-api/frontend/check", { method: "POST", headers });
       } catch {
         // The status poll reports loss of the local service.
       } finally {
         retry.disabled = false;
+      }
+    });
+    document.getElementById("copy-diagnostics").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(diagnosticsText.textContent);
+        copyResult.textContent = "已复制";
+      } catch {
+        copyResult.textContent = "请选中上方文本手动复制。";
       }
     });
     void check();

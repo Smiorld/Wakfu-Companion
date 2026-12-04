@@ -39,6 +39,7 @@ dotnet run --project helper/WakfuCompanion.csproj -- --site public
 - 推送到 `master` 或 `main` 会自动发布到 GitHub Pages 和 Oracle。两边都运行
   `helper/build-frontend.py`，发布普通网页、`frontend-latest.json`、不可变的版本清单和
   按 SHA-256 寻址的资源。Oracle 先发布资源再切换最新指针，并保留历史清单和资源。
+- Helper 优先下载 gzip 版清单，解压后按原清单的 SHA-256 校验。普通 JSON 仍保留，兼容旧版。
 - Helper 启动及每 30 分钟检查镜像。启动资源校验通过才启用新版，已打开的页面仍使用
   原版本清单。资源从首选镜像获取，失败则向另一镜像请求同一个哈希；相同内容跨版本复用。
   断网或更新失败时继续使用已有缓存。旧 ZIP 协议的现有本地缓存也可以启动。

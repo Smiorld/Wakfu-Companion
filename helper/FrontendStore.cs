@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -15,12 +17,13 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
     {
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = MaxAssetBytes };
+    }) { Timeout = Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = MaxAssetBytes };
     private readonly SemaphoreSlim network = new(8);
     private readonly SemaphoreSlim[] blobLocks = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1)).ToArray();
     private volatile Build? active = LoadCached(developmentSite, root);
     private volatile Build? previous;
     private volatile UpdateProgress progress = new("idle");
+    private volatile string[] diagnostics = [];
     private int checking;
 
     public object Status
@@ -30,7 +33,8 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
             var build = active;
             var update = progress;
             return new { ready = build is not null, version = build?.Version ?? 0, revision = build?.Revision,
-                status = update.Status, downloadedBytes = update.PreparedBytes, totalBytes = update.TotalBytes };
+                status = update.Status, downloadedBytes = update.PreparedBytes, totalBytes = update.TotalBytes,
+                frontendProtocol = Protocol, diagnostics };
         }
     }
     public Build? Active => active;
@@ -133,22 +137,27 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
     private async Task DownloadNewerAsync(CancellationToken stop)
     {
         progress = new("checking");
+        diagnostics = [];
+        var notes = new ConcurrentQueue<string>();
         var candidates = await Task.WhenAll(mirrors.Select(async mirror =>
         {
             try
             {
+                using var timeout = Deadline(stop, 8);
                 using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(mirror, "frontend-latest.json"));
                 request.Headers.CacheControl = new() { NoCache = true };
-                using var response = await http.SendAsync(request, stop);
+                using var response = await http.SendAsync(request, timeout.Token);
                 response.EnsureSuccessStatusCode();
-                var release = await response.Content.ReadFromJsonAsync<Release>(Json, stop);
-                return (mirror, release: release is { Protocol: Protocol, Version: > 0, Revision.Length: 40 } &&
-                    IsHash(release.Sha256) ? release : null);
+                var release = await response.Content.ReadFromJsonAsync<Release>(Json, timeout.Token);
+                if (release is { Protocol: Protocol, Version: > 0, Revision.Length: 40 } && IsHash(release.Sha256))
+                    return (mirror, release);
+                notes.Enqueue($"{mirror.Host} / frontend-latest.json: INVALID_RELEASE");
             }
-            catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException)
+            catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)
             {
-                return (mirror, release: (Release?)null);
+                notes.Enqueue($"{mirror.Host} / frontend-latest.json: {FailureCode(error)}");
             }
+            return (mirror, release: (Release?)null);
         }));
 
         bool failed = false;
@@ -166,15 +175,21 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
                 return;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
-                HttpRequestException or JsonException or OperationCanceledException) { failed = true; }
+                HttpRequestException or JsonException or OperationCanceledException)
+            {
+                failed = true;
+                notes.Enqueue($"{release.Revision[..7]} / {progress.Status}: " +
+                    (error is FrontendFetchException ? error.Message : FailureCode(error)));
+            }
         }
+        diagnostics = notes.ToArray();
         progress = new(failed ? "failed" : candidates.Any(entry => entry.release is not null) ? "current" : "offline");
     }
 
     private async Task<Build> InstallAsync(Uri mirror, Release release, CancellationToken stop)
     {
         progress = new("manifest");
-        var data = await FetchVerifiedAsync(ManifestUrl(release.Sha256), release.Sha256, null, mirror, stop);
+        var data = await FetchVerifiedAsync(ManifestUrl(release.Sha256), release.Sha256, null, mirror, stop, release.ManifestGzip);
         var manifest = ParseManifest(data, release.Sha256);
         if (manifest is null || manifest.Version != release.Version || manifest.Revision != release.Revision)
             throw new InvalidDataException("Frontend manifest does not match release.");
@@ -239,22 +254,74 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
         finally { gate.Release(); }
     }
 
-    private async Task<byte[]> FetchVerifiedAsync(string path, string hash, int? size, Uri? preferred, CancellationToken stop)
+    private async Task<byte[]> FetchVerifiedAsync(string path, string hash, int? size, Uri? preferred, CancellationToken stop,
+        bool preferGzip = false)
     {
+        var failures = new List<string>();
         foreach (var mirror in mirrors.OrderByDescending(mirror => mirror == preferred))
         {
             await network.WaitAsync(stop);
             try
             {
-                var data = await http.GetByteArrayAsync(new Uri(mirror, path), stop);
-                if (data.Length <= (size ?? MaxManifestBytes) && (size is null || size == data.Length) && Matches(data, hash))
-                    return data;
+                using var timeout = Deadline(stop, size is null ? 35 : 15);
+                var data = await FetchAsync(mirror, path, hash, preferGzip, timeout.Token);
+                if (data.Length > (size ?? MaxManifestBytes) || (size is not null && size != data.Length))
+                    failures.Add($"{mirror.Host}: SIZE_MISMATCH ({data.Length} bytes)");
+                else if (!Matches(data, hash)) failures.Add($"{mirror.Host}: HASH_MISMATCH");
+                else return data;
             }
-            catch (Exception error) when (!stop.IsCancellationRequested && (error is HttpRequestException or OperationCanceledException)) { }
+            catch (Exception error) when (!stop.IsCancellationRequested && (error is HttpRequestException or OperationCanceledException))
+            {
+                failures.Add($"{mirror.Host}: {FailureCode(error)}");
+            }
             finally { network.Release(); }
         }
-        throw new IOException($"No mirror supplied the expected frontend file: {path}");
+        throw new FrontendFetchException($"{path} — {string.Join("; ", failures)}");
     }
+
+    private async Task<byte[]> FetchAsync(Uri mirror, string path, string hash, bool preferGzip, CancellationToken stop)
+    {
+        if (preferGzip)
+        {
+            try
+            {
+                var packed = await http.GetByteArrayAsync(new Uri(mirror, path + ".gz"), stop);
+                using var input = new GZipStream(new MemoryStream(packed), CompressionMode.Decompress);
+                using var output = new MemoryStream();
+                var buffer = new byte[64 * 1024];
+                int count;
+                while ((count = await input.ReadAsync(buffer, stop)) != 0)
+                {
+                    if (output.Length + count > MaxManifestBytes) throw new InvalidDataException("Expanded manifest too large.");
+                    output.Write(buffer, 0, count);
+                }
+                var data = output.ToArray();
+                if (Matches(data, hash)) return data;
+            }
+            catch (Exception error) when (error is InvalidDataException || error is HttpRequestException { StatusCode: HttpStatusCode.NotFound }) { }
+            // Older mirrors may not have the sidecar yet. The plain manifest has the same content hash.
+        }
+        return await http.GetByteArrayAsync(new Uri(mirror, path), stop);
+    }
+
+    private static CancellationTokenSource Deadline(CancellationToken stop, int seconds)
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
+        return timeout;
+    }
+
+    private static string FailureCode(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: { } code } => $"HTTP_{(int)code}",
+        HttpRequestException request => $"NETWORK_{request.HttpRequestError}",
+        OperationCanceledException => "TIMEOUT_OR_CANCELLED",
+        UnauthorizedAccessException => "CACHE_ACCESS_DENIED",
+        InvalidDataException => "INVALID_MANIFEST",
+        JsonException or NotSupportedException => "INVALID_JSON",
+        IOException io => $"CACHE_IO_0x{io.HResult:X8}",
+        _ => "UNKNOWN"
+    };
 
     private static async Task WriteAtomicAsync(string target, byte[] data, CancellationToken stop)
     {
@@ -269,8 +336,9 @@ internal sealed class FrontendStore(string? developmentSite, string root, IReadO
     }
 
     public void Dispose() => http.Dispose();
+    private sealed class FrontendFetchException(string message) : IOException(message);
     private sealed record UpdateProgress(string Status, long PreparedBytes = 0, long? TotalBytes = null);
-    private sealed record Release(long Version, string Revision, int Protocol, string Sha256);
+    private sealed record Release(long Version, string Revision, int Protocol, string Sha256, bool ManifestGzip = false);
     public sealed record Asset(string Sha256, int Size);
     public sealed record Manifest(long Version, string Revision, int Protocol, string[] Startup, Dictionary<string, Asset> Files);
     public sealed record Build(string Id, long Version, string Revision, Manifest? Manifest, Uri? PreferredMirror, string? Directory);

@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           PORT="${ORACLE_PORT:-22}"
           MANIFEST=$(python3 -c 'import json; print(json.load(open("tmp/frontend-site/frontend-latest.json"))["sha256"])')
-          CHECKSUMS=$(cd tmp/frontend-site && sha256sum frontend-latest.json "frontend-manifests/$MANIFEST.json")
+          CHECKSUMS=$(cd tmp/frontend-site && sha256sum frontend-latest.json "frontend-manifests/$MANIFEST.json" "frontend-manifests/$MANIFEST.json.gz")
           ssh \
             -i ~/.ssh/oracle_actions_key \
             -p "$PORT" \

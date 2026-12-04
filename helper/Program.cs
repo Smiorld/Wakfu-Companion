@@ -15,7 +15,7 @@ internal static class Program
     private static readonly Uri[] Mirrors =
     [
         new("https://smiorld.github.io/Wakfu-Companion/"),
-        new("https://t2chips.flashhub.net/wakfu-companion/")
+        new("https://t2chips.flashhub.net/Wakfu-Companion/")
     ];
 
     [STAThread]

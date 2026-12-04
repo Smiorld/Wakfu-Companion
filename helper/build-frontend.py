@@ -1,5 +1,6 @@
 """Stage the browser site and content-addressed Helper assets for either mirror."""
 
+import gzip
 import hashlib
 import json
 import shutil
@@ -77,7 +78,8 @@ def build(destination):
     manifest = encode({**release, "startup": sorted(startup.paths), "files": files})
     digest = hashlib.sha256(manifest).hexdigest()
     (manifests / f"{digest}.json").write_bytes(manifest)
-    (destination / "frontend-latest.json").write_bytes(encode({**release, "sha256": digest}))
+    (manifests / f"{digest}.json.gz").write_bytes(gzip.compress(manifest, mtime=0))
+    (destination / "frontend-latest.json").write_bytes(encode({**release, "sha256": digest, "manifestGzip": True}))
 
 
 if __name__ == "__main__":
