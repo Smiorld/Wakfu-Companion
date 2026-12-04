@@ -112,6 +112,31 @@ body {
   margin-top: 8px;
 }
 
+.setup-steps[hidden],
+.setup-steps.helper-first:not(.show-manual) > :not(#setup-step-server) {
+  display: none;
+}
+
+#helper-first-run {
+  margin-top: 18px;
+}
+
+#helper-first-run .setup-step-note {
+  margin-top: 6px;
+}
+
+.helper-first-run-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 8px;
+}
+
+.helper-first-run-actions a {
+  text-decoration: none;
+}
+
 .setup-step {
   display: flex;
   flex-direction: column;

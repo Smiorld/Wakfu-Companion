@@ -17,9 +17,11 @@ QQ：`1541599745`
 
 ## 使用
 
-1. 打开 `public/index.html`
-2. 把 `wakfu_chat.log` 拖进页面
-3. 允许浏览器读取日志文件
+1. 打开 [GitHub Pages](https://smiorld.github.io/Wakfu-Companion/) 或 [Oracle 备用站](https://t2chips.flashhub.net/Wakfu-Companion/)。
+2. 如未检测到本机 Helper，从 [Helper Release](https://github.com/Smiorld/Wakfu-Companion-Helper/releases/latest) 下载 Windows x64 便携版，解压并运行。
+3. 网页检测到 Helper 后，点击「连接本机 Helper」。如果浏览器提示允许访问本机，请允许；连接后会自动读两份日志。
+
+也可以选择手动拖入两份日志。直接打开本地 `public/index.html` 时继续使用手动导入流程。
 
 默认日志目录通常为：
 
@@ -33,8 +35,8 @@ QQ：`1541599745`
 
 ## 说明
 
-- 这是纯前端静态项目
-- 依赖浏览器的 `File System Access API` 读取本地日志
+- 本仓库是静态前端，[Helper](https://github.com/Smiorld/Wakfu-Companion-Helper) 独立维护版本与发行包。
+- 手动导入依赖浏览器的 `File System Access API`。
 - 推荐使用 `Microsoft Edge` 或 `Google Chrome`
 
 ## 反馈

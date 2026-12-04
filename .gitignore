@@ -23,6 +23,7 @@ wakfu_chat.log*.sample
 *.sample
 AGENT.md
 __pycache__/
+# Build output left in clones from before Helper moved to its own repository.
 helper/bin/
 helper/obj/
 tests/helper/bin/

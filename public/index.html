@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>沃土伴侣 | T2薯条</title>
     <link rel="stylesheet" href="assets/vendor/driverjs/driver.css?v=20260630a" />
-    <link rel="stylesheet" href="assets/css/style.css?v=20261204b" />
+    <link rel="stylesheet" href="assets/css/style.css?v=20261204c" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
   </head>
   <body>
@@ -38,7 +38,16 @@
               <div id="drop-zone-file-status" class="setup-log-status"></div>
             </div>
           </div>
-          <a id="local-companion-connect" class="tracker-action-btn" hidden>连接本机 Helper</a>
+          <section id="helper-first-run" hidden aria-label="连接本机 Helper">
+            <h3 class="setup-step-title">本机 Helper</h3>
+            <p class="setup-step-note" id="helper-first-run-status" role="status">正在检测本机 Helper…</p>
+            <div class="helper-first-run-actions">
+              <a id="local-companion-connect" class="tracker-action-btn" hidden>连接本机 Helper</a>
+              <a id="helper-release-link" class="tracker-action-btn" href="https://github.com/Smiorld/Wakfu-Companion-Helper/releases/latest" target="_blank" rel="noopener noreferrer" hidden>下载 Helper</a>
+              <button id="helper-probe-retry" class="tracker-action-btn" type="button" hidden>重新检测</button>
+            </div>
+            <button id="helper-manual-toggle" class="tracker-action-btn" type="button" aria-expanded="false" aria-controls="setup-steps">手动导入日志</button>
+          </section>
           <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid #333; color: #aaa; font-size: 0.85rem; line-height: 1.7">
             <div>原作者：Nexus-Hub <a href="https://github.com/Nexus-Hub/Wakfu-Companion" target="_blank" rel="noopener noreferrer" style="color: var(--accent, #00e1ff)">GitHub</a></div>
             <div>汉化、修复版作者：T2薯条 | QQ：1541599745</div>
@@ -1220,7 +1229,7 @@
 
     <!-- Core -->
     <script src="assets/js/core/professions.js?v=20260716b"></script>
-    <script src="assets/js/modules/localCompanion.js?v=20261204c"></script>
+    <script src="assets/js/modules/localCompanion.js?v=20261204d"></script>
     <script src="assets/js/core/main.js?v=20261204b"></script>
   </body>
 </html>
