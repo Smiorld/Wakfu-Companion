@@ -1360,19 +1360,14 @@ async function parseFile() {
       console.warn("[Nexus] File locked by game (busy). Retrying next tick...");
     }
     // Handle actual Permission Loss or File Deletion
-    else if (err.name === "NotFoundError" || err.message.includes("permission")) {
+    else if (["NotFoundError", "NotAllowedError", "SecurityError"].includes(err.name) || err.message.includes("permission")) {
       permissionStrikeCount++;
       console.error(`[Nexus] Read Error (${permissionStrikeCount}/10):`, err);
 
       // Only stop if it fails 10 times consecutively (10 seconds of failure)
       if (permissionStrikeCount >= 10) {
         console.error("[Nexus] Persistent file error. Stopping reader.");
-        if (typeof parseIntervalId !== "undefined") clearInterval(parseIntervalId);
-
-        // Show Reconnect UI
-        document.getElementById("setup-panel").style.display = "block";
-        document.getElementById("drop-zone").style.display = "none";
-        document.getElementById("reconnect-container").style.display = "block";
+        returnToLogDrop();
       }
     } else {
       console.error("[Nexus] Unexpected Error:", err);
@@ -1435,16 +1430,13 @@ async function parseChatFile() {
   } catch (err) {
     if (err.name === "NotReadableError") {
       console.warn("[Nexus] Chat file locked by game (busy). Retrying next tick...");
-    } else if (err.name === "NotFoundError" || err.message.includes("permission")) {
+    } else if (["NotFoundError", "NotAllowedError", "SecurityError"].includes(err.name) || err.message.includes("permission")) {
       chatPermissionStrikeCount += 1;
       console.error(`[Nexus] Chat read error (${chatPermissionStrikeCount}/10):`, err);
 
       if (chatPermissionStrikeCount >= 10) {
         console.error("[Nexus] Persistent chat file error. Stopping reader.");
-        if (typeof parseIntervalId !== "undefined") clearInterval(parseIntervalId);
-        document.getElementById("setup-panel").style.display = "block";
-        document.getElementById("drop-zone").style.display = "none";
-        document.getElementById("reconnect-container").style.display = "block";
+        returnToLogDrop();
       }
     } else {
       console.error("[Nexus] Unexpected chat error:", err);

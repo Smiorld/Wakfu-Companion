@@ -33,56 +33,6 @@ function openDB() {
   });
 }
 
-async function saveFileHandlesToDB(handles) {
-  try {
-    const db = await openDB();
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-
-    return new Promise((resolve, reject) => {
-      store.put(handles?.mainLogHandle || null, "mainLog");
-      store.put(handles?.chatLogHandle || null, "chatLog");
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = (event) => {
-        console.error("Transaction failed:", event);
-        reject(event);
-      };
-    });
-  } catch (error) {
-    console.error("Failed to save handles:", error);
-  }
-}
-
-async function getSavedHandles() {
-  try {
-    const db = await openDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const mainReq = store.get("mainLog");
-      const chatReq = store.get("chatLog");
-
-      tx.oncomplete = () =>
-        resolve({
-          mainLogHandle: mainReq.result || null,
-          chatLogHandle: chatReq.result || null,
-        });
-      tx.onerror = () =>
-        resolve({
-          mainLogHandle: null,
-          chatLogHandle: null,
-        });
-    });
-  } catch (error) {
-    console.error("Error getting handles:", error);
-    return {
-      mainLogHandle: null,
-      chatLogHandle: null,
-    };
-  }
-}
-
 async function saveHandleToDB(key, value) {
   try {
     const db = await openDB();
@@ -116,19 +66,6 @@ async function getHandleFromDB(key) {
   } catch (error) {
     console.error("Failed to get handle:", error);
     return null;
-  }
-}
-
-async function checkPreviousFile() {
-  const handles = await getSavedHandles();
-  if (!handles.mainLogHandle || !handles.chatLogHandle) return;
-
-  if (dropZone) dropZone.style.display = "none";
-  if (reconnectContainer) {
-    reconnectContainer.style.display = "block";
-    if (prevFilenameEl) {
-      prevFilenameEl.innerHTML = `主日志：${handles.mainLogHandle.name}<br>聊天日志：${handles.chatLogHandle.name}`;
-    }
   }
 }
 
@@ -515,8 +452,6 @@ async function exportBugReportLog() {
   }
 }
 
-window.saveFileHandlesToDB = saveFileHandlesToDB;
-window.getSavedHandles = getSavedHandles;
 window.openImportFilePicker = openImportFilePicker;
 window.saveBlobWithPicker = saveBlobWithPicker;
 window.chooseClipboardOrFileImport = chooseClipboardOrFileImport;

@@ -13,12 +13,6 @@ const autoResetText = document.getElementById("autoResetText");
 const clearChatBtn = document.getElementById("clearChatBtn");
 const bugReportBtn = document.getElementById("bug-report-btn");
 
-// Reconnect Elements
-const reconnectContainer = document.getElementById("reconnect-container");
-const reconnectBtn = document.getElementById("reconnect-btn");
-const newFileBtn = document.getElementById("new-file-btn");
-const prevFilenameEl = document.getElementById("prev-filename");
-
 // Copy Button
 const copyPathBtn = document.getElementById("copy-path-btn");
 const logPathEl = document.getElementById("log-path");
@@ -95,7 +89,6 @@ function ensureBroadcastServerSelectionUI() {
   };
 
   const dropAnchor = dropZone?.querySelector("#drop-zone-server-slot");
-  const reconnectAnchor = reconnectContainer?.querySelector(".prev-filename");
   return {
     drop: createPicker(
       dropZone,
@@ -104,23 +97,15 @@ function ensureBroadcastServerSelectionUI() {
       dropAnchor,
       "append"
     ),
-    reconnect: createPicker(
-      reconnectContainer,
-      "reconnect-server-picker",
-      "reconnect-server-select",
-      reconnectAnchor
-    ),
   };
 }
 
 function updateBroadcastServerSelectionUI(serverKey) {
   const normalized = String(serverKey || "ogrest").toLowerCase();
-  ["drop-zone-server-select", "reconnect-server-select"].forEach((id) => {
-    const selector = document.getElementById(id);
-    if (selector && selector.value !== normalized) {
-      selector.value = normalized;
-    }
-  });
+  const selector = document.getElementById("drop-zone-server-select");
+  if (selector && selector.value !== normalized) {
+    selector.value = normalized;
+  }
 }
 
 function getOrCreateDropStatusLine() {
@@ -175,9 +160,7 @@ async function tryStartTrackingFromPendingHandles() {
   }
 
   window.isRestoredSession = false;
-  fileHandle = pendingDroppedHandles.mainLogHandle;
-  chatFileHandle = pendingDroppedHandles.chatLogHandle;
-  await startTracking(fileHandle, chatFileHandle);
+  await startTracking(pendingDroppedHandles.mainLogHandle, pendingDroppedHandles.chatLogHandle);
   return true;
 }
 
@@ -242,20 +225,6 @@ function initializeDualFilePromptUI() {
       : "ogrest"
   );
 
-  const reconnectLabel = reconnectContainer?.querySelector(".prev-file-label");
-  if (reconnectLabel) {
-    reconnectLabel.textContent = "\u53d1\u73b0\u4e0a\u6b21\u4f7f\u7528\u7684\u65e5\u5fd7\u6587\u4ef6\uff1a";
-  }
-
-  if (reconnectBtn) reconnectBtn.textContent = "\u91cd\u65b0\u8fde\u63a5";
-  if (newFileBtn) newFileBtn.textContent = "\u91cd\u65b0\u9009\u62e9\u6587\u4ef6";
-
-  const browserWarning = reconnectContainer?.querySelector(".browser-warning");
-  if (browserWarning) {
-    browserWarning.textContent =
-      "\uff08\u6d4f\u89c8\u5668\u4f1a\u518d\u6b21\u786e\u8ba4\u8fd9\u4e24\u4e2a\u6587\u4ef6\u7684\u8bfb\u53d6\u6743\u9650\uff09";
-  }
-
   if (activeFilename && !fileHandle && !chatFileHandle) {
     activeFilename.textContent = "\u672a\u9009\u62e9\u65e5\u5fd7\u6587\u4ef6";
   }
@@ -310,7 +279,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (typeof generateSpellMap === "function") generateSpellMap();
   if (typeof initTrackerDropdowns === "function") initTrackerDropdowns();
 
-  if (typeof checkPreviousFile === "function") checkPreviousFile();
   if (typeof loadFightHistory === "function") loadFightHistory();
   if (typeof initForecast === "function") initForecast();
   if (typeof initSoundSettings === "function") initSoundSettings();
@@ -416,58 +384,6 @@ dropZone.addEventListener("drop", async (event) => {
   }
 });
 
-if (reconnectBtn) {
-  reconnectBtn.addEventListener("click", async () => {
-    const handles = await getSavedHandles();
-    if (!handles.mainLogHandle || !handles.chatLogHandle) return;
-
-    const opts = { mode: "read" };
-    try {
-      const mainGranted =
-        (await handles.mainLogHandle.queryPermission(opts)) === "granted" ||
-        (await handles.mainLogHandle.requestPermission(opts)) === "granted";
-      const chatGranted =
-        (await handles.chatLogHandle.queryPermission(opts)) === "granted" ||
-        (await handles.chatLogHandle.requestPermission(opts)) === "granted";
-
-      if (!mainGranted || !chatGranted) {
-        alert("\u8bfb\u53d6\u6743\u9650\u88ab\u62d2\u7edd\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u6587\u4ef6\u3002");
-        if (typeof window.resetHelperIntegrationState === "function") {
-          window.resetHelperIntegrationState();
-        }
-        resetPendingDropHandles();
-        renderPendingDropStatus();
-        reconnectContainer.style.display = "none";
-        dropZone.style.display = "block";
-        return;
-      }
-
-      fileHandle = handles.mainLogHandle;
-      chatFileHandle = handles.chatLogHandle;
-      await startTracking(fileHandle, chatFileHandle);
-    } catch (error) {
-      console.error("Permission error:", error);
-      if (typeof window.resetHelperIntegrationState === "function") {
-        window.resetHelperIntegrationState();
-      }
-      reconnectContainer.style.display = "none";
-      dropZone.style.display = "block";
-    }
-  });
-}
-
-if (newFileBtn) {
-  newFileBtn.addEventListener("click", () => {
-    if (typeof window.resetHelperIntegrationState === "function") {
-      window.resetHelperIntegrationState();
-    }
-    resetPendingDropHandles();
-    renderPendingDropStatus();
-    reconnectContainer.style.display = "none";
-    dropZone.style.display = "block";
-  });
-}
-
 if (copyPathBtn && logPathEl) {
   copyPathBtn.addEventListener("click", () => {
     navigator.clipboard.writeText(logPathEl.textContent).then(() => {
@@ -521,16 +437,24 @@ window.addEventListener("pageshow", () => {
 window.startSessionTimer = startSessionTimer;
 window.updateBroadcastServerSelectionUI = updateBroadcastServerSelectionUI;
 
+function returnToLogDrop() {
+  if (parseIntervalId) clearInterval(parseIntervalId);
+  parseIntervalId = null;
+  fileHandle = null;
+  chatFileHandle = null;
+  resetPendingDropHandles();
+  renderPendingDropStatus();
+  activeFilename.textContent = "日志读取中断，请重新拖入两份日志";
+  liveIndicator.style.display = "none";
+  dropZone.style.display = "block";
+  setupPanel.style.display = "block";
+}
+
 async function startTracking(mainLogHandle, nextChatHandle) {
   fileHandle = mainLogHandle;
   chatFileHandle = nextChatHandle;
   resetPendingDropHandles();
   renderPendingDropStatus();
-
-  await saveFileHandlesToDB({
-    mainLogHandle,
-    chatLogHandle: nextChatHandle,
-  });
 
   document.getElementById("setup-panel").style.display = "none";
   activeFilename.textContent = `${mainLogHandle.name} + ${nextChatHandle.name}`;
@@ -565,6 +489,8 @@ async function startTracking(mainLogHandle, nextChatHandle) {
   logLineCache.clear();
   combatLineCache.clear();
   chatLineCache.clear();
+  permissionStrikeCount = 0;
+  chatPermissionStrikeCount = 0;
 
   if (parseIntervalId) clearInterval(parseIntervalId);
   parseIntervalId = setInterval(parseTrackedFiles, 500);
